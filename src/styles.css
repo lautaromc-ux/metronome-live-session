@@ -434,11 +434,116 @@ label {
   gap: 18px;
 }
 
+.section-collapse-button {
+  display: grid;
+  width: min(100%, 440px);
+  min-height: 48px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.15rem 0.85rem;
+  align-items: center;
+  background: transparent;
+  color: #f4f7f5;
+  padding: 0;
+  text-align: left;
+}
+
+.section-collapse-button:hover {
+  background: transparent;
+  color: #91e3bd;
+}
+
+.section-collapse-button .section-label,
+.section-collapse-button strong,
+.section-collapse-button > span:not(.section-label) {
+  grid-column: 1;
+}
+
+.section-collapse-button strong {
+  font-size: 1.35rem;
+}
+
+.section-collapse-button > span:not(.section-label) {
+  color: #94a59d;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.section-collapse-button b {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  color: #f2b84b;
+  font-size: 1.8rem;
+}
+
 .project-edit-panel,
 .rehearsal-entry-panel,
 .danger-zone {
   display: grid;
   gap: 1rem;
+}
+
+.rehearsal-entry-panel {
+  padding-block: 0.8rem;
+}
+
+.rehearsal-entry-panel .section-header {
+  align-items: center;
+}
+
+.rehearsal-entry-panel h2 {
+  font-size: 1.15rem;
+}
+
+.rehearsal-entry-panel p {
+  margin-top: 0.2rem;
+  font-size: 0.85rem;
+}
+
+.modal-backdrop {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  background: rgb(5 8 9 / 82%);
+  padding: 24px;
+  backdrop-filter: blur(5px);
+}
+
+.song-editor-modal {
+  width: min(820px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  border: 1px solid #42534c;
+  border-radius: 12px;
+  background: #181d20;
+  box-shadow: 0 24px 80px rgb(0 0 0 / 55%);
+  padding: 22px;
+}
+
+.modal-header {
+  position: sticky;
+  z-index: 2;
+  top: -22px;
+  background: #181d20;
+  border-bottom: 1px solid #2d3833;
+  padding: 0 0 0.9rem;
+}
+
+.modal-footer {
+  position: sticky;
+  bottom: -22px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  border-top: 1px solid #2d3833;
+  background: #181d20;
+  padding: 0.9rem 0 0;
+}
+
+.modal-footer button {
+  min-width: 150px;
 }
 
 .danger-zone {
@@ -1191,6 +1296,60 @@ label {
   border-radius: 8px;
   background: #101517;
   padding: 0.7rem;
+}
+
+.live-meter-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.click-visualizer {
+  display: grid;
+  grid-template-columns: auto minmax(120px, 1fr) auto;
+  gap: 0.8rem;
+  align-items: center;
+  border: 1px solid #2d3833;
+  border-radius: 8px;
+  background: #101517;
+  padding: 0.75rem;
+}
+
+.click-beats {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(14px, 1fr);
+  gap: 0.4rem;
+}
+
+.click-beats i {
+  height: 14px;
+  border-radius: 999px;
+  background: #313b38;
+  transition: background 80ms ease, box-shadow 80ms ease, transform 80ms ease;
+}
+
+.click-beats i.accent {
+  outline: 1px solid #806a3a;
+  outline-offset: 2px;
+}
+
+.click-beats i.active {
+  background: #44b78b;
+  box-shadow: 0 0 18px rgb(68 183 139 / 80%);
+  transform: scaleY(1.5);
+}
+
+.click-beats i.accent.active {
+  background: #f2b84b;
+  box-shadow: 0 0 20px rgb(242 184 75 / 85%);
+}
+
+.click-visualizer > strong {
+  min-width: 58px;
+  color: #91e3bd;
+  text-align: right;
 }
 
 .stage-progress div {
@@ -2062,6 +2221,49 @@ label {
     display: grid;
     width: 100%;
     grid-template-columns: 1fr;
+  }
+
+  .modal-backdrop {
+    align-items: end;
+    padding: 0;
+  }
+
+  .song-editor-modal {
+    width: 100%;
+    max-height: 94vh;
+    border-radius: 14px 14px 0 0;
+    padding: 16px;
+  }
+
+  .modal-header {
+    top: -16px;
+  }
+
+  .modal-footer {
+    bottom: -16px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .modal-footer button {
+    min-width: 0;
+  }
+
+  .live-meter-heading {
+    display: grid;
+  }
+
+  .click-visualizer {
+    grid-template-columns: 1fr auto;
+  }
+
+  .click-visualizer .section-label {
+    grid-column: 1;
+  }
+
+  .click-beats {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
 
   .danger-zone {

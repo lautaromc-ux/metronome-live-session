@@ -356,6 +356,8 @@ export default function App() {
   const [showMode, setShowMode] = useState<ShowMode>({ type: "create" });
   const [showForm, setShowForm] = useState<ShowForm>(emptyShowForm);
   const [isShowCreatorOpen, setIsShowCreatorOpen] = useState(false);
+  const [areShowsExpanded, setAreShowsExpanded] = useState(false);
+  const [areSongsExpanded, setAreSongsExpanded] = useState(false);
   const [songToAddId, setSongToAddId] = useState("");
   const [trackError, setTrackError] = useState("");
   const [triggerSoundError, setTriggerSoundError] = useState("");
@@ -365,6 +367,7 @@ export default function App() {
   const [isLivePlaying, setIsLivePlaying] = useState(false);
   const [isLivePaused, setIsLivePaused] = useState(false);
   const [liveElapsed, setLiveElapsed] = useState(0);
+  const [liveBeatPosition, setLiveBeatPosition] = useState(0);
   const [liveDuration, setLiveDuration] = useState(0);
   const [isLiveTrackEnded, setIsLiveTrackEnded] = useState(false);
   const [triggerSoundStates, setTriggerSoundStates] = useState<
@@ -401,6 +404,16 @@ export default function App() {
 
     return selectedProject.shows.find((show) => show.id === selectedShowId) ?? selectedProject.shows[0] ?? null;
   }, [selectedProject, selectedShowId]);
+
+  useEffect(() => {
+    if (!selectedProject) {
+      return;
+    }
+
+    if (!selectedShowId || !selectedProject.shows.some((show) => show.id === selectedShowId)) {
+      setSelectedShowId(selectedProject.shows[0]?.id ?? null);
+    }
+  }, [selectedProject?.shows, selectedShowId]);
 
   const selectedShowSongs = useMemo(() => {
     if (!selectedProject || !selectedShow) {
@@ -508,6 +521,27 @@ export default function App() {
   }, [projects]);
 
   useEffect(() => {
+    if (!isSongEditorOpen) {
+      return;
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    function handleModalKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        closeSongEditor();
+      }
+    }
+
+    window.addEventListener("keydown", handleModalKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleModalKeyDown);
+    };
+  }, [isSongEditorOpen]);
+
+  useEffect(() => {
     if (projects.length === 0) {
       setSelectedProjectId(null);
       return;
@@ -542,7 +576,7 @@ export default function App() {
     if (!selectedShowId || !selectedProject.shows.some((show) => show.id === selectedShowId)) {
       setSelectedShowId(selectedProject.shows[0]?.id ?? null);
     }
-  }, [selectedProject, selectedShowId]);
+  }, [selectedProject?.id]);
 
   useEffect(() => {
     setSongToAddId(availableSongsForShow[0]?.id ?? "");
@@ -620,6 +654,7 @@ export default function App() {
     setIsLivePlaying(false);
     setIsLivePaused(false);
     setLiveElapsed(0);
+    setLiveBeatPosition(0);
     setLiveDuration(liveSong ? getSongTimelineDuration(liveSong) : 0);
     setIsLiveTrackEnded(false);
     setTriggerSoundStates(createTriggerSoundPlaybackStates(liveSong?.triggerSounds ?? []));
@@ -701,6 +736,7 @@ export default function App() {
       const trackEnded = Boolean(engine?.isTrackEnded());
 
       setLiveElapsed(trackDuration ? engine?.getTrackPosition() ?? 0 : engine?.getPosition() ?? 0);
+      setLiveBeatPosition(engine?.getPosition() ?? 0);
       setLiveDuration(trackDuration);
       setIsLiveTrackEnded(trackEnded);
       setTriggerSoundStates((currentStates) => {
@@ -1078,7 +1114,17 @@ export default function App() {
     setIsSongEditorOpen(false);
   }
 
-  function handleEditSong(song: Song) {
+  async function handleEditSong(song: Song) {
+    if (isPlaybackScreen) {
+      await liveAudioRef.current?.stop();
+      await stopAllTriggerSounds();
+      setIsLivePlaying(false);
+      setIsLivePaused(false);
+      setLiveElapsed(0);
+      setLiveBeatPosition(0);
+      setLiveStatus("Edición abierta. Reproducí nuevamente al guardar.");
+    }
+
     setSongMode({ type: "edit", songId: song.id });
     setIsSongEditorOpen(true);
     setSongForm({
@@ -1552,6 +1598,7 @@ export default function App() {
     setIsLivePlaying(false);
     setIsLivePaused(false);
     setLiveElapsed(0);
+    setLiveBeatPosition(0);
     setIsLiveTrackEnded(false);
     setLiveStatus("Detenido.");
   }
@@ -2167,6 +2214,321 @@ export default function App() {
     }));
   }
 
+  function closeSongEditor() {
+    setSongMode({ type: "create" });
+    setSongForm(emptySongForm);
+    setTrackError("");
+    setTriggerSoundError("");
+    setIsSongEditorOpen(false);
+  }
+
+  function renderClickVisualizer(song: Song) {
+    const beatDuration = 60 / song.bpm;
+    const activeBeat =
+      isLivePlaying && hasClickActive(song)
+        ? Math.floor(liveBeatPosition / beatDuration) % song.timeSignatureNumerator
+        : -1;
+
+    return (
+      <section
+        className={isLivePlaying && hasClickActive(song) ? "click-visualizer playing" : "click-visualizer"}
+        aria-label={
+          activeBeat >= 0
+            ? `Click visual: pulso ${activeBeat + 1} de ${song.timeSignatureNumerator}`
+            : "Click visual detenido"
+        }
+      >
+        <span className="section-label">Click visual</span>
+        <div className="click-beats" aria-hidden="true">
+          {Array.from({ length: song.timeSignatureNumerator }, (_, index) => (
+            <i
+              className={`${index === 0 ? "accent " : ""}${index === activeBeat ? "active" : ""}`.trim()}
+              key={index}
+            />
+          ))}
+        </div>
+        <strong>{activeBeat >= 0 ? `${activeBeat + 1} / ${song.timeSignatureNumerator}` : "LISTO"}</strong>
+      </section>
+    );
+  }
+
+  function renderSongEditorModal() {
+    if (!isSongEditorOpen) {
+      return null;
+    }
+
+    return (
+      <div
+        className="modal-backdrop"
+        role="presentation"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) {
+            closeSongEditor();
+          }
+        }}
+      >
+        <section
+          aria-labelledby="song-editor-title"
+          aria-modal="true"
+          className="song-editor-modal"
+          role="dialog"
+        >
+          <form className="form-stack" onSubmit={handleSongSubmit}>
+            <div className="section-header compact modal-header">
+              <div>
+                <span className="section-label">
+                  {songMode.type === "edit" ? "Editar tema" : "Nuevo tema"}
+                </span>
+                <h2 id="song-editor-title">
+                  {songMode.type === "edit" ? songForm.title || "Tema" : "Crear tema"}
+                </h2>
+              </div>
+              <div className="editor-header-actions">
+                <button className="secondary-button" type="button" onClick={closeSongEditor}>
+                  Cerrar
+                </button>
+                {songMode.type === "edit" && (
+                  <button
+                    className="danger-button"
+                    type="button"
+                    onClick={() => void handleDeleteSong(songMode.songId)}
+                  >
+                    Borrar tema
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="song-grid">
+              <label className="wide-field">
+                Título
+                <input
+                  autoFocus
+                  value={songForm.title}
+                  onChange={(event) =>
+                    setSongForm((current) => ({ ...current, title: event.target.value }))
+                  }
+                  required
+                />
+              </label>
+              <div className="field-group">
+                <span className="field-label-row">
+                  <label htmlFor="song-bpm">BPM</label>
+                  {detectedBpm ? (
+                    <button
+                      className="inline-tempo-button"
+                      type="button"
+                      onClick={() => setSongForm((current) => ({ ...current, bpm: detectedBpm }))}
+                    >
+                      Usar {formatBpm(detectedBpm)}
+                    </button>
+                  ) : null}
+                </span>
+                <input
+                  id="song-bpm"
+                  min={20}
+                  max={300}
+                  step={0.01}
+                  type="number"
+                  value={songForm.bpm}
+                  onChange={(event) =>
+                    setSongForm((current) => ({ ...current, bpm: Number(event.target.value) }))
+                  }
+                />
+              </div>
+              <label>
+                Compás arriba
+                <input
+                  min={1}
+                  max={16}
+                  type="number"
+                  value={songForm.timeSignatureNumerator}
+                  onChange={(event) =>
+                    setSongForm((current) => ({
+                      ...current,
+                      timeSignatureNumerator: Number(event.target.value)
+                    }))
+                  }
+                />
+              </label>
+              <label>
+                Compás abajo
+                <select
+                  value={songForm.timeSignatureDenominator}
+                  onChange={(event) =>
+                    setSongForm((current) => ({
+                      ...current,
+                      timeSignatureDenominator: Number(event.target.value)
+                    }))
+                  }
+                >
+                  {denominatorOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Count-in
+                <input
+                  min={0}
+                  max={8}
+                  type="number"
+                  value={songForm.countInBars}
+                  onChange={(event) =>
+                    setSongForm((current) => ({ ...current, countInBars: Number(event.target.value) }))
+                  }
+                />
+              </label>
+              <label className="wide-field">
+                Notas
+                <textarea
+                  value={songForm.notes}
+                  onChange={(event) =>
+                    setSongForm((current) => ({ ...current, notes: event.target.value }))
+                  }
+                  rows={3}
+                />
+              </label>
+            </div>
+
+            <div className="track-panel">
+              <div>
+                <span className="section-label">Audio</span>
+                <p>
+                  {songForm.trackFileName
+                    ? `${songForm.trackFileName} · ${formatDuration(songForm.trackDuration)}`
+                    : "Sin pista cargada."}
+                </p>
+              </div>
+              {songMode.type === "edit" ? (
+                <div className="track-actions">
+                  <label className="file-button">
+                    {songForm.trackFileName ? "Reemplazar pista" : "Agregar pista"}
+                    <input
+                      accept=".mp3,.wav,.m4a,.aac,audio/*"
+                      type="file"
+                      onChange={handleTrackFileChange}
+                    />
+                  </label>
+                  {songForm.trackFileName && (
+                    <button className="danger-button" type="button" onClick={handleDeleteTrack}>
+                      Eliminar pista
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <p className="empty-state">Guardá el tema para cargar una pista.</p>
+              )}
+              {trackError && <p className="form-error">{trackError}</p>}
+              <div className="live-toggle-grid">
+                <label className="switch-row">
+                  <input
+                    checked={songForm.clickEnabled}
+                    type="checkbox"
+                    onChange={(event) =>
+                      setSongForm((current) => ({ ...current, clickEnabled: event.target.checked }))
+                    }
+                  />
+                  Click activo
+                </label>
+                <label className="switch-row">
+                  <input
+                    checked={songForm.clickAccentEnabled}
+                    type="checkbox"
+                    onChange={(event) =>
+                      setSongForm((current) => ({
+                        ...current,
+                        clickAccentEnabled: event.target.checked
+                      }))
+                    }
+                  />
+                  Acento de compás
+                </label>
+                <label className="switch-row">
+                  <input
+                    checked={songForm.trackEnabled}
+                    disabled={!songForm.trackFileId}
+                    type="checkbox"
+                    onChange={(event) =>
+                      setSongForm((current) => ({ ...current, trackEnabled: event.target.checked }))
+                    }
+                  />
+                  Track activo
+                </label>
+              </div>
+            </div>
+
+            <div className="track-panel trigger-sound-editor-panel">
+              <div>
+                <span className="section-label">Sonidos disparables</span>
+                <p>
+                  {songForm.triggerSounds.length > 0
+                    ? `${songForm.triggerSounds.length} sonido${songForm.triggerSounds.length === 1 ? "" : "s"} cargado${songForm.triggerSounds.length === 1 ? "" : "s"}.`
+                    : "Sin sonidos disparables."}
+                </p>
+              </div>
+              {songMode.type === "edit" ? (
+                <>
+                  <label className="file-button">
+                    Agregar sonido disparable
+                    <input
+                      accept=".mp3,.wav,.m4a,.aac,audio/*"
+                      type="file"
+                      onChange={(event) => void handleTriggerSoundFileChange(event)}
+                    />
+                  </label>
+                  {songForm.triggerSounds.length > 0 && (
+                    <div className="trigger-sound-editor-list">
+                      {songForm.triggerSounds.map((sound, index) => (
+                        <article className="trigger-sound-editor-item" key={sound.id}>
+                          <div>
+                            <strong>{index + 1}. {sound.fileName}</strong>
+                            <span>{formatDuration(sound.duration)}</span>
+                          </div>
+                          <div className="track-actions">
+                            <label className="file-button secondary-file-button">
+                              Reemplazar
+                              <input
+                                accept=".mp3,.wav,.m4a,.aac,audio/*"
+                                type="file"
+                                onChange={(event) => void handleTriggerSoundFileChange(event, sound.id)}
+                              />
+                            </label>
+                            <button
+                              className="danger-button"
+                              type="button"
+                              onClick={() => void handleDeleteTriggerSound(sound)}
+                            >
+                              Eliminar
+                            </button>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="empty-state">Guardá el tema para cargar sonidos disparables.</p>
+              )}
+              {triggerSoundError && <p className="form-error">{triggerSoundError}</p>}
+            </div>
+
+            <div className="modal-footer">
+              <button className="secondary-button" type="button" onClick={closeSongEditor}>
+                Cancelar
+              </button>
+              <button type="submit">
+                {songMode.type === "edit" ? "Guardar tema" : "Crear tema"}
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
+    );
+  }
+
   if (!isLoggedIn) {
     return (
       <main className="login-shell">
@@ -2424,15 +2786,23 @@ export default function App() {
 
           <section className="panel-section">
             <div className="section-header compact">
-              <div>
+              <button
+                aria-expanded={areShowsExpanded}
+                className="section-collapse-button"
+                type="button"
+                onClick={() => setAreShowsExpanded((current) => !current)}
+              >
                 <span className="section-label">Shows</span>
-                <h2>Shows</h2>
-              </div>
+                <strong>Shows</strong>
+                <span>{selectedProject.shows.length} guardado{selectedProject.shows.length === 1 ? "" : "s"}</span>
+                <b aria-hidden="true">{areShowsExpanded ? "−" : "+"}</b>
+              </button>
               <button
                 type="button"
                 onClick={() => {
                   setShowMode({ type: "create" });
                   setShowForm(emptyShowForm);
+                  setAreShowsExpanded(true);
                   setIsShowCreatorOpen((current) => !current);
                 }}
               >
@@ -2440,6 +2810,8 @@ export default function App() {
               </button>
             </div>
 
+            {areShowsExpanded && (
+            <>
             {isShowCreatorOpen && (
             <form className="form-stack" onSubmit={handleShowSubmit}>
               <label>
@@ -2497,6 +2869,8 @@ export default function App() {
               )}
             </div>
             {liveError && <p className="form-error">{liveError}</p>}
+            </>
+            )}
           </section>
 
           <section className="panel-section rehearsal-entry-panel">
@@ -2518,10 +2892,17 @@ export default function App() {
 
           <section className="panel-section">
             <div className="section-header compact">
-              <div>
+              <button
+                aria-expanded={areSongsExpanded}
+                className="section-collapse-button"
+                type="button"
+                onClick={() => setAreSongsExpanded((current) => !current)}
+              >
                 <span className="section-label">Temas</span>
-                <h2>Temas</h2>
-              </div>
+                <strong>Temas</strong>
+                <span>{selectedProject.songs.length} cargado{selectedProject.songs.length === 1 ? "" : "s"}</span>
+                <b aria-hidden="true">{areSongsExpanded ? "−" : "+"}</b>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -2529,276 +2910,18 @@ export default function App() {
                   setSongForm(emptySongForm);
                   setTrackError("");
                   setTriggerSoundError("");
-                  setIsSongEditorOpen((current) => !current);
+                  setAreSongsExpanded(true);
+                  setIsSongEditorOpen(true);
                 }}
               >
                 Crear tema
               </button>
             </div>
 
-            {isSongEditorOpen && (
-            <form className="form-stack" onSubmit={handleSongSubmit}>
-              <div className="section-header compact">
-                <div>
-                  <span className="section-label">
-                    {songMode.type === "edit" ? "Editar tema" : "Nuevo tema"}
-                  </span>
-                  <h2>Temas</h2>
-                </div>
-                {songMode.type === "edit" && (
-                  <div className="editor-header-actions">
-                    <button
-                      className="secondary-button"
-                      type="button"
-                      onClick={() => {
-                        setSongMode({ type: "create" });
-                        setSongForm(emptySongForm);
-                        setTrackError("");
-                        setTriggerSoundError("");
-                        setIsSongEditorOpen(false);
-                      }}
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      className="danger-button"
-                      type="button"
-                      onClick={() => void handleDeleteSong(songMode.songId)}
-                    >
-                      Borrar tema
-                    </button>
-                  </div>
-                )}
-              </div>
+            {renderSongEditorModal()}
 
-              <div className="song-grid">
-                <label className="wide-field">
-                  Título
-                  <input
-                    value={songForm.title}
-                    onChange={(event) =>
-                      setSongForm((current) => ({ ...current, title: event.target.value }))
-                    }
-                    required
-                  />
-                </label>
-                <div className="field-group">
-                  <span className="field-label-row">
-                    <label htmlFor="song-bpm">BPM</label>
-                    {detectedBpm ? (
-                      <button
-                        className="inline-tempo-button"
-                        type="button"
-                        onClick={() =>
-                          setSongForm((current) => ({ ...current, bpm: detectedBpm }))
-                        }
-                      >
-                        Usar {formatBpm(detectedBpm)}
-                      </button>
-                    ) : null}
-                  </span>
-                  <input
-                    id="song-bpm"
-                    min={20}
-                    max={300}
-                    step={0.01}
-                    type="number"
-                    value={songForm.bpm}
-                    onChange={(event) =>
-                      setSongForm((current) => ({ ...current, bpm: Number(event.target.value) }))
-                    }
-                  />
-                </div>
-                <label>
-                  Compás arriba
-                  <input
-                    min={1}
-                    max={16}
-                    type="number"
-                    value={songForm.timeSignatureNumerator}
-                    onChange={(event) =>
-                      setSongForm((current) => ({
-                        ...current,
-                        timeSignatureNumerator: Number(event.target.value)
-                      }))
-                    }
-                  />
-                </label>
-                <label>
-                  Compás abajo
-                  <select
-                    value={songForm.timeSignatureDenominator}
-                    onChange={(event) =>
-                      setSongForm((current) => ({
-                        ...current,
-                        timeSignatureDenominator: Number(event.target.value)
-                      }))
-                    }
-                  >
-                    {denominatorOptions.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Count-in
-                  <input
-                    min={0}
-                    max={8}
-                    type="number"
-                    value={songForm.countInBars}
-                    onChange={(event) =>
-                      setSongForm((current) => ({
-                        ...current,
-                        countInBars: Number(event.target.value)
-                      }))
-                    }
-                  />
-                </label>
-                <label className="wide-field">
-                  Notas
-                  <textarea
-                    value={songForm.notes}
-                    onChange={(event) =>
-                      setSongForm((current) => ({ ...current, notes: event.target.value }))
-                    }
-                    rows={3}
-                  />
-                </label>
-              </div>
-
-              <div className="track-panel">
-                <div>
-                  <span className="section-label">Audio</span>
-                  <p>
-                    {songForm.trackFileName
-                      ? `${songForm.trackFileName} · ${formatDuration(songForm.trackDuration)}`
-                      : "Sin pista cargada."}
-                  </p>
-                </div>
-                {songMode.type === "edit" ? (
-                  <div className="track-actions">
-                    <label className="file-button">
-                      {songForm.trackFileName ? "Reemplazar pista" : "Agregar pista"}
-                      <input
-                        accept=".mp3,.wav,.m4a,.aac,audio/*"
-                        type="file"
-                        onChange={handleTrackFileChange}
-                      />
-                    </label>
-                    {songForm.trackFileName && (
-                      <button className="danger-button" type="button" onClick={handleDeleteTrack}>
-                        Eliminar pista
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <p className="empty-state">Guardá el tema para cargar una pista.</p>
-                )}
-                {trackError && <p className="form-error">{trackError}</p>}
-                <div className="live-toggle-grid">
-                  <label className="switch-row">
-                    <input
-                      checked={songForm.clickEnabled}
-                      type="checkbox"
-                      onChange={(event) =>
-                        setSongForm((current) => ({ ...current, clickEnabled: event.target.checked }))
-                      }
-                    />
-                    Click activo
-                  </label>
-                  <label className="switch-row">
-                    <input
-                      checked={songForm.clickAccentEnabled}
-                      type="checkbox"
-                      onChange={(event) =>
-                        setSongForm((current) => ({
-                          ...current,
-                          clickAccentEnabled: event.target.checked
-                        }))
-                      }
-                    />
-                    Acento de compás
-                  </label>
-                  <label className="switch-row">
-                    <input
-                      checked={songForm.trackEnabled}
-                      disabled={!songForm.trackFileId}
-                      type="checkbox"
-                      onChange={(event) =>
-                        setSongForm((current) => ({ ...current, trackEnabled: event.target.checked }))
-                      }
-                    />
-                    Track activo
-                  </label>
-                </div>
-              </div>
-
-              <div className="track-panel trigger-sound-editor-panel">
-                <div>
-                  <span className="section-label">Sonidos disparables</span>
-                  <p>
-                    {songForm.triggerSounds.length > 0
-                      ? `${songForm.triggerSounds.length} sonido${songForm.triggerSounds.length === 1 ? "" : "s"} cargado${songForm.triggerSounds.length === 1 ? "" : "s"}.`
-                      : "Sin sonidos disparables."}
-                  </p>
-                </div>
-                {songMode.type === "edit" ? (
-                  <>
-                    <label className="file-button">
-                      Agregar sonido disparable
-                      <input
-                        accept=".mp3,.wav,.m4a,.aac,audio/*"
-                        type="file"
-                        onChange={(event) => void handleTriggerSoundFileChange(event)}
-                      />
-                    </label>
-                    {songForm.triggerSounds.length > 0 && (
-                      <div className="trigger-sound-editor-list">
-                        {songForm.triggerSounds.map((sound, index) => (
-                          <article className="trigger-sound-editor-item" key={sound.id}>
-                            <div>
-                              <strong>
-                                {index + 1}. {sound.fileName}
-                              </strong>
-                              <span>{formatDuration(sound.duration)}</span>
-                            </div>
-                            <div className="track-actions">
-                              <label className="file-button secondary-file-button">
-                                Reemplazar
-                                <input
-                                  accept=".mp3,.wav,.m4a,.aac,audio/*"
-                                  type="file"
-                                  onChange={(event) =>
-                                    void handleTriggerSoundFileChange(event, sound.id)
-                                  }
-                                />
-                              </label>
-                              <button
-                                className="danger-button"
-                                type="button"
-                                onClick={() => void handleDeleteTriggerSound(sound)}
-                              >
-                                Eliminar
-                              </button>
-                            </div>
-                          </article>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p className="empty-state">Guardá el tema para cargar sonidos disparables.</p>
-                )}
-                {triggerSoundError && <p className="form-error">{triggerSoundError}</p>}
-              </div>
-
-              <button type="submit">{songMode.type === "edit" ? "Guardar tema" : "Crear tema"}</button>
-            </form>
-            )}
-
+            {areSongsExpanded && (
+            <>
             {selectedProject.songs.length > 0 && (
               <div className="repertoire-toolbar">
                 <label className="repertoire-search">
@@ -2885,6 +3008,8 @@ export default function App() {
                 ))
               )}
             </div>
+            </>
+            )}
           </section>
 
           <section className="danger-zone">
@@ -3037,6 +3162,13 @@ export default function App() {
                         Bajar
                       </button>
                       <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => void handleEditSong(song)}
+                      >
+                        Editar tema
+                      </button>
+                      <button
                         className="danger-button"
                         type="button"
                         onClick={() => removeSongFromShow(song.id)}
@@ -3050,6 +3182,7 @@ export default function App() {
             </div>
           </div>
         </section>
+        {renderSongEditorModal()}
       </main>
     );
   }
@@ -3128,13 +3261,24 @@ export default function App() {
               </div>
 
               <div className="live-meter">
-                <h2>{liveSong.title}</h2>
+                <div className="live-meter-heading">
+                  <h2>{liveSong.title}</h2>
+                  <button
+                    className="secondary-button compact-button"
+                    type="button"
+                    onClick={() => void handleEditSong(liveSong)}
+                  >
+                    Editar tema
+                  </button>
+                </div>
                 <strong>{formatBpm(liveSong.bpm)} BPM</strong>
                 <p>
                   {liveSong.timeSignatureNumerator}/{liveSong.timeSignatureDenominator} · Count-in{" "}
                   {liveSong.countInBars}
                 </p>
               </div>
+
+              {renderClickVisualizer(liveSong)}
 
               <div className="stage-indicators">
                 <button
@@ -3240,6 +3384,7 @@ export default function App() {
             <aside className="stage-side rehearsal-trigger-side">{renderTriggerSoundControls(liveSong)}</aside>
           )}
         </section>
+        {renderSongEditorModal()}
       </main>
     );
   }
@@ -3302,13 +3447,26 @@ export default function App() {
                 </div>
 
                 <div className="live-meter">
-                  <h2>{liveSong.title}</h2>
+                  <div className="live-meter-heading">
+                    <h2>{liveSong.title}</h2>
+                    {isShowRehearsal && (
+                      <button
+                        className="secondary-button compact-button"
+                        type="button"
+                        onClick={() => void handleEditSong(liveSong)}
+                      >
+                        Editar tema
+                      </button>
+                    )}
+                  </div>
                   <strong>{formatBpm(liveSong.bpm)} BPM</strong>
                   <p>
                     {liveSong.timeSignatureNumerator}/{liveSong.timeSignatureDenominator} · Count-in{" "}
                     {liveSong.countInBars}
                   </p>
                 </div>
+
+                {renderClickVisualizer(liveSong)}
 
                 <div className="stage-indicators">
                   <button
@@ -3458,6 +3616,7 @@ export default function App() {
             <p>Volvé y agregá canciones al orden del show.</p>
           </section>
         )}
+        {renderSongEditorModal()}
       </main>
     );
   }
