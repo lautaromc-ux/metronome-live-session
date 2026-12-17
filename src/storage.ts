@@ -4,7 +4,7 @@ const STORAGE_KEY = "metronomo-live.projects.v1";
 const SESSION_KEY = "metronomo-live.admin-session.v1";
 const BACKUP_VERSION = 1;
 const DEFAULT_TRACK_VOLUME = 1;
-const DEFAULT_CLICK_VOLUME = 0.4;
+const DEFAULT_CLICK_VOLUME = 1;
 
 export type ProjectsBackup = {
   app: "metronomo-live";

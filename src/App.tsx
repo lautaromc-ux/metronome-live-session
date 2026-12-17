@@ -54,7 +54,7 @@ type TriggerSoundPlaybackState = {
 const adminName = "Lautaro.MC";
 const adminPassword = "LautaroMC2026!";
 const defaultTrackVolume = 1;
-const defaultClickVolume = 0.4;
+const defaultClickVolume = 1;
 
 const emptyProjectForm: ProjectForm = {
   name: "",
@@ -367,7 +367,7 @@ export default function App() {
   const [isLivePlaying, setIsLivePlaying] = useState(false);
   const [isLivePaused, setIsLivePaused] = useState(false);
   const [liveElapsed, setLiveElapsed] = useState(0);
-  const [liveBeatPosition, setLiveBeatPosition] = useState(0);
+  const [liveVisualBeat, setLiveVisualBeat] = useState(-1);
   const [liveDuration, setLiveDuration] = useState(0);
   const [isLiveTrackEnded, setIsLiveTrackEnded] = useState(false);
   const [triggerSoundStates, setTriggerSoundStates] = useState<
@@ -654,7 +654,7 @@ export default function App() {
     setIsLivePlaying(false);
     setIsLivePaused(false);
     setLiveElapsed(0);
-    setLiveBeatPosition(0);
+    setLiveVisualBeat(-1);
     setLiveDuration(liveSong ? getSongTimelineDuration(liveSong) : 0);
     setIsLiveTrackEnded(false);
     setTriggerSoundStates(createTriggerSoundPlaybackStates(liveSong?.triggerSounds ?? []));
@@ -736,7 +736,6 @@ export default function App() {
       const trackEnded = Boolean(engine?.isTrackEnded());
 
       setLiveElapsed(trackDuration ? engine?.getTrackPosition() ?? 0 : engine?.getPosition() ?? 0);
-      setLiveBeatPosition(engine?.getPosition() ?? 0);
       setLiveDuration(trackDuration);
       setIsLiveTrackEnded(trackEnded);
       setTriggerSoundStates((currentStates) => {
@@ -778,6 +777,30 @@ export default function App() {
 
     return () => window.clearInterval(timer);
   }, [isLivePlaying, isPlaybackScreen, liveSong]);
+
+  useEffect(() => {
+    if (!isPlaybackScreen || !liveSong || !isLivePlaying) {
+      setLiveVisualBeat(-1);
+      return;
+    }
+
+    const beatDuration = 60 / liveSong.bpm;
+    let frameId = 0;
+
+    function updateVisualBeat() {
+      const audiblePosition = liveAudioRef.current?.getAudiblePosition() ?? null;
+      const nextBeat =
+        audiblePosition === null
+          ? -1
+          : Math.floor(audiblePosition / beatDuration) % liveSong.timeSignatureNumerator;
+
+      setLiveVisualBeat((currentBeat) => (currentBeat === nextBeat ? currentBeat : nextBeat));
+      frameId = window.requestAnimationFrame(updateVisualBeat);
+    }
+
+    frameId = window.requestAnimationFrame(updateVisualBeat);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [isLivePlaying, isPlaybackScreen, liveSong?.bpm, liveSong?.id, liveSong?.timeSignatureNumerator]);
 
   function updateProject(projectId: string, updater: (project: Project) => Project) {
     setProjects((currentProjects) =>
@@ -1121,7 +1144,7 @@ export default function App() {
       setIsLivePlaying(false);
       setIsLivePaused(false);
       setLiveElapsed(0);
-      setLiveBeatPosition(0);
+      setLiveVisualBeat(-1);
       setLiveStatus("Edición abierta. Reproducí nuevamente al guardar.");
     }
 
@@ -1598,7 +1621,7 @@ export default function App() {
     setIsLivePlaying(false);
     setIsLivePaused(false);
     setLiveElapsed(0);
-    setLiveBeatPosition(0);
+    setLiveVisualBeat(-1);
     setIsLiveTrackEnded(false);
     setLiveStatus("Detenido.");
   }
@@ -2223,11 +2246,8 @@ export default function App() {
   }
 
   function renderClickVisualizer(song: Song) {
-    const beatDuration = 60 / song.bpm;
     const activeBeat =
-      isLivePlaying && hasClickActive(song)
-        ? Math.floor(liveBeatPosition / beatDuration) % song.timeSignatureNumerator
-        : -1;
+      isLivePlaying && hasClickActive(song) ? liveVisualBeat : -1;
 
     return (
       <section

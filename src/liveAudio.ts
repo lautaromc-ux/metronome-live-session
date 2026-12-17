@@ -38,7 +38,7 @@ const ACCENT_CLICK_LEVEL = 0.28;
 const NORMAL_CLICK_LEVEL = 0.2;
 const CLICK_LOOP_BARS = 64;
 const DEFAULT_TRACK_VOLUME = 1;
-const DEFAULT_CLICK_VOLUME = 0.4;
+const DEFAULT_CLICK_VOLUME = 1;
 
 function getBeatInterval(bpm: number) {
   const safeBpm = Number.isFinite(bpm) && bpm > 0 ? bpm : 120;
@@ -223,6 +223,28 @@ export class LiveAudioEngine {
     }
 
     return this.playbackOffsetSeconds + Math.max(0, this.context.currentTime - this.sourceStartTime);
+  }
+
+  getAudiblePosition() {
+    if (!this.context || !this.isPlaying) {
+      return this.playbackOffsetSeconds;
+    }
+
+    const contextWithOutputLatency = this.context as AudioContext & { outputLatency?: number };
+    const reportedOutputLatency = contextWithOutputLatency.outputLatency;
+    const outputLatency =
+      Number.isFinite(reportedOutputLatency) && Number(reportedOutputLatency) > 0
+        ? Number(reportedOutputLatency)
+        : Number.isFinite(this.context.baseLatency)
+          ? this.context.baseLatency
+          : 0;
+    const audibleElapsed = this.context.currentTime - this.sourceStartTime - outputLatency;
+
+    if (audibleElapsed < 0) {
+      return null;
+    }
+
+    return this.playbackOffsetSeconds + audibleElapsed;
   }
 
   getTrackPosition() {
