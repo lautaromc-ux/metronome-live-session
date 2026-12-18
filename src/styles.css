@@ -807,6 +807,38 @@ label {
   gap: 0.75rem;
 }
 
+.rehearsal-stem-editor-panel {
+  border-color: #514528;
+  background: #1c1b16;
+}
+
+.rehearsal-stem-editor-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.rehearsal-stem-editor-item {
+  display: grid;
+  gap: 0.75rem;
+  border: 1px solid #514528;
+  border-radius: 8px;
+  background: #131715;
+  padding: 0.85rem;
+}
+
+.rehearsal-stem-editor-item strong,
+.rehearsal-stem-editor-item span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.rehearsal-stem-editor-item span {
+  margin-top: 0.25rem;
+  color: #a9a28f;
+  font-size: 0.82rem;
+}
+
 .live-panel {
   background: #151b1d;
 }
@@ -1035,6 +1067,99 @@ label {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.55rem;
+}
+
+.rehearsal-stem-controls {
+  display: grid;
+  gap: 0.65rem;
+  border: 1px solid #514528;
+  border-radius: 8px;
+  background: #171813;
+  padding: 0.75rem;
+}
+
+.rehearsal-stem-controls-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.rehearsal-stem-controls-heading strong,
+.rehearsal-stem-controls-heading small {
+  display: block;
+}
+
+.rehearsal-stem-controls-heading strong {
+  margin-top: 0.15rem;
+}
+
+.rehearsal-stem-controls-heading small {
+  color: #a9a28f;
+  text-align: right;
+}
+
+.rehearsal-stem-control-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.rehearsal-stem-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.6rem;
+  align-items: center;
+  border: 1px solid #3c443f;
+  border-radius: 8px;
+  background: #101516;
+  padding: 0.65rem;
+}
+
+.rehearsal-stem-control.active {
+  border-color: #44b78b;
+  background: #16221e;
+}
+
+.rehearsal-stem-control.missing {
+  border-style: dashed;
+  opacity: 0.72;
+}
+
+.rehearsal-stem-control-title {
+  min-width: 0;
+}
+
+.rehearsal-stem-control-title strong,
+.rehearsal-stem-control-title span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.rehearsal-stem-control-title span {
+  margin-top: 0.18rem;
+  color: #94a59d;
+  font-size: 0.75rem;
+}
+
+.rehearsal-stem-control .indicator {
+  min-height: 40px;
+  padding: 0.55rem 0.7rem;
+}
+
+.rehearsal-stem-control label {
+  grid-column: 1 / -1;
+}
+
+.rehearsal-stem-control label > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.72rem;
+}
+
+.rehearsal-stem-control label.disabled {
+  opacity: 0.5;
 }
 
 .stage-volume-control {
@@ -2196,8 +2321,19 @@ label {
   .stage-performance,
   .stage-indicators,
   .stage-volume-controls,
+  .rehearsal-stem-editor-list,
+  .rehearsal-stem-control-grid,
   .trigger-sound-grid {
     grid-template-columns: 1fr;
+  }
+
+  .rehearsal-stem-controls-heading {
+    align-items: start;
+    flex-direction: column;
+  }
+
+  .rehearsal-stem-controls-heading small {
+    text-align: left;
   }
 
   .dashboard-workspace .tempo-method-grid,

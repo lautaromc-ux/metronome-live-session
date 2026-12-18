@@ -5,8 +5,16 @@ export type AudioChannelMode = "normal" | "inverted";
 type StartOptions = {
   song: Song;
   trackFile?: File | null;
+  rehearsalLayers?: RehearsalAudioLayer[];
   channelMode: AudioChannelMode;
   offsetSeconds?: number;
+};
+
+export type RehearsalAudioLayer = {
+  id: "voice" | "guitar";
+  file: File;
+  enabled: boolean;
+  volume: number;
 };
 
 type ControlledStartOptions = {
@@ -110,6 +118,9 @@ export class LiveAudioEngine {
   private clickGain: GainNode | null = null;
   private merger: ChannelMergerNode | null = null;
   private trackSource: AudioBufferSourceNode | null = null;
+  private rehearsalSources = new Map<RehearsalAudioLayer["id"], AudioBufferSourceNode>();
+  private rehearsalBuffers = new Map<RehearsalAudioLayer["id"], AudioBuffer>();
+  private rehearsalGains = new Map<RehearsalAudioLayer["id"], GainNode>();
   private clickLoopSource: AudioBufferSourceNode | null = null;
   private activeClickLoopBuffer: AudioBuffer | null = null;
   private beatInterval = 0.5;
@@ -120,19 +131,43 @@ export class LiveAudioEngine {
   private trackStartOffsetSeconds = 0;
   private trackDurationSeconds = 0;
   private clickLoopDurationSeconds = 0;
-  private trackEnded = false;
   private shouldRunClickLoop = false;
   private isPlaying = false;
   private playbackToken = 0;
 
-  async start({ song, trackFile, channelMode, offsetSeconds = 0 }: StartOptions) {
+  async start({
+    song,
+    trackFile,
+    rehearsalLayers = [],
+    channelMode,
+    offsetSeconds = 0
+  }: StartOptions) {
     await this.stop();
 
     const context = await this.ensureContext();
     const decodedTrack = trackFile ? await this.decodeTrack(trackFile) : null;
+    const decodedRehearsalLayers = (
+      await Promise.all(
+        rehearsalLayers.map(async (layer) => {
+          try {
+            return {
+              ...layer,
+              buffer: this.createMonoTrackBuffer(context, await this.decodeTrack(layer.file))
+            };
+          } catch {
+            return null;
+          }
+        })
+      )
+    ).filter((layer): layer is RehearsalAudioLayer & { buffer: AudioBuffer } => Boolean(layer));
     const hasTrack = Boolean(decodedTrack && song.trackFileId);
+    const hasRehearsalLayer = decodedRehearsalLayers.length > 0;
+    const hasActiveRehearsalLayer = decodedRehearsalLayers.some((layer) => layer.enabled);
     const clickStartsEnabled = song.clickEnabled !== false;
-    const countInBeats = hasTrack && clickStartsEnabled ? song.countInBars * song.timeSignatureNumerator : 0;
+    const countInBeats =
+      (hasTrack || hasRehearsalLayer) && clickStartsEnabled
+        ? song.countInBars * song.timeSignatureNumerator
+        : 0;
     const trackVolume = clampVolume(song.trackVolume, DEFAULT_TRACK_VOLUME);
     const clickVolume = clampVolume(song.clickVolume, DEFAULT_CLICK_VOLUME);
 
@@ -140,9 +175,17 @@ export class LiveAudioEngine {
     this.beatInterval = getBeatInterval(song.bpm);
     this.activeSong = song;
     this.activeTrackBuffer = decodedTrack && hasTrack ? this.createMonoTrackBuffer(context, decodedTrack) : null;
-    this.trackDurationSeconds = this.activeTrackBuffer?.duration ?? 0;
+    this.rehearsalBuffers = new Map(
+      decodedRehearsalLayers.map((layer) => [layer.id, layer.buffer])
+    );
+    this.trackDurationSeconds = Math.max(
+      this.activeTrackBuffer?.duration ?? 0,
+      ...decodedRehearsalLayers.map((layer) => layer.buffer.duration)
+    );
     this.trackStartOffsetSeconds = countInBeats * this.beatInterval;
-    this.shouldRunClickLoop = Boolean(clickStartsEnabled || this.activeTrackBuffer);
+    this.shouldRunClickLoop = Boolean(
+      clickStartsEnabled || this.activeTrackBuffer || hasRehearsalLayer
+    );
     this.activeClickLoopBuffer = this.shouldRunClickLoop
       ? this.createClickLoopBuffer(
           context,
@@ -151,16 +194,26 @@ export class LiveAudioEngine {
         )
       : null;
     this.clickLoopDurationSeconds = this.activeClickLoopBuffer?.duration ?? 0;
-    this.trackEnded = false;
     this.playbackOffsetSeconds = Math.max(0, offsetSeconds);
 
     this.trackGain = context.createGain();
     this.clickGain = context.createGain();
+    this.rehearsalGains = new Map(
+      decodedRehearsalLayers.map((layer) => {
+        const gain = context.createGain();
+        gain.gain.value = layer.enabled ? clampVolume(layer.volume, DEFAULT_TRACK_VOLUME) : 0;
+        return [layer.id, gain];
+      })
+    );
     this.trackGain.gain.value = this.activeTrackBuffer && song.trackEnabled ? trackVolume : 0;
     this.clickGain.gain.value = clickStartsEnabled ? clickVolume : 0;
     this.connectOutput();
 
-    if (!this.activeTrackBuffer && !clickStartsEnabled) {
+    if (
+      !(this.activeTrackBuffer && song.trackEnabled) &&
+      !hasActiveRehearsalLayer &&
+      !clickStartsEnabled
+    ) {
       throw new Error("No active audio layer.");
     }
 
@@ -174,11 +227,12 @@ export class LiveAudioEngine {
     this.stopActiveSources();
     this.activeSong = null;
     this.activeTrackBuffer = null;
+    this.rehearsalBuffers.clear();
+    this.rehearsalGains.clear();
     this.activeClickLoopBuffer = null;
     this.trackDurationSeconds = 0;
     this.trackStartOffsetSeconds = 0;
     this.clickLoopDurationSeconds = 0;
-    this.trackEnded = false;
     this.shouldRunClickLoop = false;
     this.disconnectOutput();
   }
@@ -269,7 +323,7 @@ export class LiveAudioEngine {
       return false;
     }
 
-    return this.trackEnded || this.getPosition() >= this.trackStartOffsetSeconds + this.trackDurationSeconds;
+    return this.getPosition() >= this.trackStartOffsetSeconds + this.trackDurationSeconds;
   }
 
   setVolumes(trackVolume: number, clickVolume: number) {
@@ -280,6 +334,20 @@ export class LiveAudioEngine {
     const now = this.context.currentTime;
     this.trackGain?.gain.setTargetAtTime(clampVolume(trackVolume, DEFAULT_TRACK_VOLUME), now, 0.01);
     this.clickGain?.gain.setTargetAtTime(clampVolume(clickVolume, DEFAULT_CLICK_VOLUME), now, 0.01);
+  }
+
+  setRehearsalLayerVolume(id: RehearsalAudioLayer["id"], volume: number) {
+    if (!this.context) {
+      return;
+    }
+
+    this.rehearsalGains
+      .get(id)
+      ?.gain.setTargetAtTime(clampVolume(volume, DEFAULT_TRACK_VOLUME), this.context.currentTime, 0.01);
+  }
+
+  setRehearsalLayerEnabled(id: RehearsalAudioLayer["id"], enabled: boolean, volume: number) {
+    this.setRehearsalLayerVolume(id, enabled ? volume : 0);
   }
 
   setChannelMode(channelMode: AudioChannelMode) {
@@ -328,10 +396,10 @@ export class LiveAudioEngine {
     this.playbackToken = token;
     this.playbackOffsetSeconds = Math.max(0, songPositionOffset);
     this.sourceStartTime = context.currentTime + PLAYBACK_START_DELAY_SECONDS;
-    this.trackEnded = this.isTrackEnded();
     this.isPlaying = true;
 
     this.startTrackSource(context, token);
+    this.startRehearsalSources(context, token);
 
     this.startClickLoopSource(context);
   }
@@ -344,7 +412,6 @@ export class LiveAudioEngine {
     const trackPosition = this.playbackOffsetSeconds - this.trackStartOffsetSeconds;
 
     if (trackPosition >= this.activeTrackBuffer.duration) {
-      this.trackEnded = true;
       return;
     }
 
@@ -359,11 +426,41 @@ export class LiveAudioEngine {
     trackSource.onended = () => {
       if (token === this.playbackToken) {
         this.trackSource = null;
-        this.trackEnded = true;
       }
     };
 
     this.trackSource = trackSource;
+  }
+
+  private startRehearsalSources(context: AudioContext, token: number) {
+    this.rehearsalBuffers.forEach((buffer, id) => {
+      const gain = this.rehearsalGains.get(id);
+
+      if (!gain) {
+        return;
+      }
+
+      const trackPosition = this.playbackOffsetSeconds - this.trackStartOffsetSeconds;
+
+      if (trackPosition >= buffer.duration) {
+        return;
+      }
+
+      const source = context.createBufferSource();
+      const safeTrackOffset = Math.max(0, trackPosition);
+      const startTime =
+        trackPosition < 0 ? this.sourceStartTime + Math.abs(trackPosition) : this.sourceStartTime;
+
+      source.buffer = buffer;
+      source.connect(gain);
+      source.start(startTime, safeTrackOffset);
+      source.onended = () => {
+        if (token === this.playbackToken) {
+          this.rehearsalSources.delete(id);
+        }
+      };
+      this.rehearsalSources.set(id, source);
+    });
   }
 
   private startClickLoopSource(context: AudioContext) {
@@ -393,6 +490,15 @@ export class LiveAudioEngine {
     }
 
     this.trackSource = null;
+
+    this.rehearsalSources.forEach((source) => {
+      try {
+        source.stop();
+      } catch {
+        // Source may already be stopped.
+      }
+    });
+    this.rehearsalSources.clear();
 
     if (this.clickLoopSource) {
       try {
@@ -491,6 +597,7 @@ export class LiveAudioEngine {
     const clickChannel = this.channelMode === "normal" ? 1 : 0;
 
     this.trackGain.connect(this.merger, 0, trackChannel);
+    this.rehearsalGains.forEach((gain) => gain.connect(this.merger!, 0, trackChannel));
     this.clickGain.connect(this.merger, 0, clickChannel);
     this.merger.connect(this.context.destination);
   }
@@ -498,6 +605,7 @@ export class LiveAudioEngine {
   private disconnectOutput() {
     try {
       this.trackGain?.disconnect();
+      this.rehearsalGains.forEach((gain) => gain.disconnect());
       this.clickGain?.disconnect();
       this.merger?.disconnect();
     } catch {

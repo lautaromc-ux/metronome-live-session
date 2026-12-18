@@ -64,8 +64,46 @@ function validateClickContinuesAfterTrack({
   };
 }
 
+function validateRehearsalLayerSynchronization({
+  bpm = 120,
+  countInBars = 1,
+  beatsPerBar = 4,
+  mainDurationSeconds = 180,
+  voiceDurationSeconds = 215,
+  guitarDurationSeconds = 150,
+  seekSeconds = 160
+} = {}) {
+  const beatInterval = getBeatInterval(bpm);
+  const trackStartAt = countInBars * beatsPerBar * beatInterval;
+  const durations = [mainDurationSeconds, voiceDurationSeconds, guitarDurationSeconds];
+  const timelineDuration = Math.max(...durations);
+  const timelineEndsAt = trackStartAt + timelineDuration;
+  const sourcesAtSeek = durations.map((duration) => ({
+    shouldStart: seekSeconds < duration,
+    offsetSeconds: Math.min(seekSeconds, duration)
+  }));
+
+  return {
+    passed:
+      trackStartAt === 2 &&
+      timelineDuration === voiceDurationSeconds &&
+      timelineEndsAt === 217 &&
+      sourcesAtSeek[0].shouldStart &&
+      sourcesAtSeek[0].offsetSeconds === seekSeconds &&
+      sourcesAtSeek[1].shouldStart &&
+      sourcesAtSeek[1].offsetSeconds === seekSeconds &&
+      !sourcesAtSeek[2].shouldStart &&
+      sourcesAtSeek[2].offsetSeconds === guitarDurationSeconds,
+    trackStartAt,
+    timelineDuration,
+    timelineEndsAt,
+    sourcesAtSeek
+  };
+}
+
 const result = validateLongSongTiming();
 const continuityResult = validateClickContinuesAfterTrack();
+const rehearsalSyncResult = validateRehearsalLayerSynchronization();
 
 if (!result.passed) {
   console.error(
@@ -85,6 +123,13 @@ if (!continuityResult.passed) {
   process.exit(1);
 }
 
+if (!rehearsalSyncResult.passed) {
+  console.error(
+    `Rehearsal layer synchronization failed: ${JSON.stringify(rehearsalSyncResult)}`
+  );
+  process.exit(1);
+}
+
 console.log(
   `Live audio timing drift OK: ${result.maxDriftMs.toFixed(4)} ms after ${
     result.checkedBeats
@@ -94,4 +139,9 @@ console.log(
   `Click continuity OK: track ends at ${continuityResult.trackEndAt.toFixed(
     2
   )}s, click still scheduled at ${continuityResult.laterClick.toFixed(2)}s`
+);
+console.log(
+  `Rehearsal layer synchronization OK: shared start at ${rehearsalSyncResult.trackStartAt.toFixed(
+    2
+  )}s, longest layer ${rehearsalSyncResult.timelineDuration.toFixed(2)}s`
 );

@@ -1,5 +1,6 @@
 import {
   getAudioBackupRecords,
+  getRehearsalStemStorageKey,
   getTriggerSoundBackupStorageKeys,
   type AudioBackupRecord
 } from "./audioStorage";
@@ -40,6 +41,14 @@ function collectAudioStorageOwners(projects: Project[]) {
     project.songs.forEach((song) => {
       if (song.trackFileId) {
         owners.set(song.id, project.id);
+      }
+
+      if (song.rehearsalVoiceTrack.fileId) {
+        owners.set(getRehearsalStemStorageKey(song.id, "voice"), project.id);
+      }
+
+      if (song.rehearsalGuitarTrack.fileId) {
+        owners.set(getRehearsalStemStorageKey(song.id, "guitar"), project.id);
       }
 
       song.triggerSounds.forEach((sound) => {

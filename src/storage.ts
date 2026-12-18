@@ -1,4 +1,4 @@
-import type { Project, Show, Song, TriggerSound } from "./types";
+import type { Project, RehearsalStem, Show, Song, TriggerSound } from "./types";
 
 const STORAGE_KEY = "metronomo-live.projects.v1";
 const SESSION_KEY = "metronomo-live.admin-session.v1";
@@ -39,6 +39,18 @@ function normalizeTriggerSounds(value: unknown): TriggerSound[] {
       volume: normalizeVolume(sound.volume, DEFAULT_TRACK_VOLUME)
     };
   }).filter((sound) => Boolean(sound.id && sound.fileName));
+}
+
+function normalizeRehearsalStem(value: unknown): RehearsalStem {
+  const stem = (value ?? {}) as Partial<RehearsalStem>;
+
+  return {
+    fileId: String(stem.fileId ?? ""),
+    fileName: String(stem.fileName ?? ""),
+    duration: Number(stem.duration ?? 0),
+    enabled: Boolean(stem.enabled && stem.fileId),
+    volume: normalizeVolume(stem.volume, DEFAULT_TRACK_VOLUME)
+  };
 }
 
 function normalizeSongs(value: unknown): Song[] {
@@ -82,7 +94,9 @@ function normalizeSongs(value: unknown): Song[] {
       clickEnabled: song.clickEnabled ?? true,
       clickAccentEnabled: song.clickAccentEnabled ?? true,
       trackVolume: normalizeVolume(song.trackVolume, DEFAULT_TRACK_VOLUME),
-      clickVolume: normalizeVolume(song.clickVolume, DEFAULT_CLICK_VOLUME)
+      clickVolume: normalizeVolume(song.clickVolume, DEFAULT_CLICK_VOLUME),
+      rehearsalVoiceTrack: normalizeRehearsalStem(song.rehearsalVoiceTrack),
+      rehearsalGuitarTrack: normalizeRehearsalStem(song.rehearsalGuitarTrack)
     };
   });
 }
@@ -160,7 +174,9 @@ export function createProjectsBackup(projects: Project[]): ProjectsBackup {
         trackFileName: "",
         trackDuration: 0,
         trackEnabled: false,
-        triggerSounds: []
+        triggerSounds: [],
+        rehearsalVoiceTrack: normalizeRehearsalStem(null),
+        rehearsalGuitarTrack: normalizeRehearsalStem(null)
       }))
     }))
   };

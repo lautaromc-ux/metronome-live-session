@@ -5,6 +5,14 @@ export type TriggerSound = {
   volume: number;
 };
 
+export type RehearsalStem = {
+  fileId: string;
+  fileName: string;
+  duration: number;
+  enabled: boolean;
+  volume: number;
+};
+
 export type Song = {
   id: string;
   title: string;
@@ -22,6 +30,8 @@ export type Song = {
   clickAccentEnabled: boolean;
   trackVolume: number;
   clickVolume: number;
+  rehearsalVoiceTrack: RehearsalStem;
+  rehearsalGuitarTrack: RehearsalStem;
 };
 
 export type Show = {

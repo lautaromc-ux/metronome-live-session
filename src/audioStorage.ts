@@ -3,6 +3,9 @@ const DB_VERSION = 1;
 const TRACK_STORE = "tracks";
 const TRIGGER_SOUND_KEY_PREFIX = "trigger-sound:";
 const LEGACY_CONTROLLED_TRACK_KEY_PREFIX = "controlled-track:";
+const REHEARSAL_STEM_KEY_PREFIX = "rehearsal-stem:";
+
+export type RehearsalStemKind = "voice" | "guitar";
 
 type StoredTrack = {
   songId: string;
@@ -66,6 +69,10 @@ function getLegacyControlledTrackKey(soundId: string) {
   return `${LEGACY_CONTROLLED_TRACK_KEY_PREFIX}${soundId}`;
 }
 
+export function getRehearsalStemStorageKey(songId: string, kind: RehearsalStemKind) {
+  return `${REHEARSAL_STEM_KEY_PREFIX}${songId}:${kind}`;
+}
+
 export function getTriggerSoundBackupStorageKeys(soundId: string) {
   return [getTriggerSoundKey(soundId), getLegacyControlledTrackKey(soundId)];
 }
@@ -110,6 +117,22 @@ export async function getTrackFile(songId: string): Promise<File | null> {
 
 export async function deleteTrackFile(songId: string) {
   await deleteAudioFile(songId);
+}
+
+export async function saveRehearsalStemFile(
+  songId: string,
+  kind: RehearsalStemKind,
+  file: File
+) {
+  await saveAudioFile(getRehearsalStemStorageKey(songId, kind), file);
+}
+
+export async function getRehearsalStemFile(songId: string, kind: RehearsalStemKind) {
+  return getAudioFile(getRehearsalStemStorageKey(songId, kind));
+}
+
+export async function deleteRehearsalStemFile(songId: string, kind: RehearsalStemKind) {
+  await deleteAudioFile(getRehearsalStemStorageKey(songId, kind));
 }
 
 export async function saveTriggerSoundFile(soundId: string, file: File) {

@@ -9,15 +9,24 @@ import {
 } from "react";
 import {
   deleteTrackFile,
+  deleteRehearsalStemFile,
+  getRehearsalStemFile,
+  getRehearsalStemStorageKey,
   getTrackFile,
   deleteTriggerSoundFile,
   getTriggerSoundFile,
   restoreAudioBackupRecords,
   saveTriggerSoundFile,
+  saveRehearsalStemFile,
   saveTrackFile
 } from "./audioStorage";
 import { createFullBackup, parseFullBackup } from "./fullBackup";
-import { ControlledAudioPlayer, LiveAudioEngine, type AudioChannelMode } from "./liveAudio";
+import {
+  ControlledAudioPlayer,
+  LiveAudioEngine,
+  type AudioChannelMode,
+  type RehearsalAudioLayer
+} from "./liveAudio";
 import TempoFinder from "./TempoFinder";
 import {
   createProjectsBackup,
@@ -27,7 +36,7 @@ import {
   saveAdminSession,
   saveProjects
 } from "./storage";
-import type { Project, Show, Song, TriggerSound } from "./types";
+import type { Project, RehearsalStem, Show, Song, TriggerSound } from "./types";
 
 type ProjectForm = Pick<Project, "name" | "description">;
 type SongForm = Omit<Song, "id">;
@@ -56,6 +65,14 @@ const adminPassword = "LautaroMC2026!";
 const defaultTrackVolume = 1;
 const defaultClickVolume = 1;
 
+const emptyRehearsalStem: RehearsalStem = {
+  fileId: "",
+  fileName: "",
+  duration: 0,
+  enabled: false,
+  volume: defaultTrackVolume
+};
+
 const emptyProjectForm: ProjectForm = {
   name: "",
   description: ""
@@ -76,7 +93,9 @@ const emptySongForm: SongForm = {
   clickEnabled: true,
   clickAccentEnabled: true,
   trackVolume: defaultTrackVolume,
-  clickVolume: defaultClickVolume
+  clickVolume: defaultClickVolume,
+  rehearsalVoiceTrack: emptyRehearsalStem,
+  rehearsalGuitarTrack: emptyRehearsalStem
 };
 
 const emptyShowForm: ShowForm = {
@@ -141,7 +160,17 @@ function normalizeSongForm(form: SongForm): SongForm {
     clickEnabled: form.clickEnabled,
     clickAccentEnabled: form.clickAccentEnabled,
     trackVolume: clampVolume(form.trackVolume, defaultTrackVolume),
-    clickVolume: clampVolume(form.clickVolume, defaultClickVolume)
+    clickVolume: clampVolume(form.clickVolume, defaultClickVolume),
+    rehearsalVoiceTrack: {
+      ...form.rehearsalVoiceTrack,
+      enabled: Boolean(form.rehearsalVoiceTrack.enabled && form.rehearsalVoiceTrack.fileId),
+      volume: clampVolume(form.rehearsalVoiceTrack.volume, defaultTrackVolume)
+    },
+    rehearsalGuitarTrack: {
+      ...form.rehearsalGuitarTrack,
+      enabled: Boolean(form.rehearsalGuitarTrack.enabled && form.rehearsalGuitarTrack.fileId),
+      volume: clampVolume(form.rehearsalGuitarTrack.volume, defaultTrackVolume)
+    }
   };
 }
 
@@ -185,8 +214,16 @@ function formatFileSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
 }
 
-function getSongTimelineDuration(song: Song) {
-  return song.trackFileId ? song.trackDuration : 0;
+function getSongTimelineDuration(song: Song, includeRehearsalTracks = false) {
+  return Math.max(
+    song.trackFileId ? song.trackDuration : 0,
+    includeRehearsalTracks && song.rehearsalVoiceTrack.fileId
+      ? song.rehearsalVoiceTrack.duration
+      : 0,
+    includeRehearsalTracks && song.rehearsalGuitarTrack.fileId
+      ? song.rehearsalGuitarTrack.duration
+      : 0
+  );
 }
 
 function getCountInDuration(song: Song) {
@@ -214,6 +251,34 @@ function hasTrackActive(song: Song) {
 
 function hasTriggerSounds(song: Song) {
   return song.triggerSounds.length > 0;
+}
+
+function hasRehearsalStemActive(stem: RehearsalStem) {
+  return Boolean(stem.enabled && stem.fileId);
+}
+
+function hasRehearsalTracksActive(song: Song) {
+  return (
+    hasRehearsalStemActive(song.rehearsalVoiceTrack) ||
+    hasRehearsalStemActive(song.rehearsalGuitarTrack)
+  );
+}
+
+function hasAnyPlaybackActive(song: Song, includeRehearsalTracks: boolean) {
+  return (
+    hasClickActive(song) ||
+    hasTrackActive(song) ||
+    (includeRehearsalTracks && hasRehearsalTracksActive(song))
+  );
+}
+
+function describeRehearsalTracks(song: Song) {
+  const labels = [
+    hasRehearsalStemActive(song.rehearsalVoiceTrack) ? "voz" : "",
+    hasRehearsalStemActive(song.rehearsalGuitarTrack) ? "viola" : ""
+  ].filter(Boolean);
+
+  return labels.length ? ` + guía ${labels.join("/")}` : "";
 }
 
 function hasClickActive(song: Song) {
@@ -360,6 +425,7 @@ export default function App() {
   const [areSongsExpanded, setAreSongsExpanded] = useState(false);
   const [songToAddId, setSongToAddId] = useState("");
   const [trackError, setTrackError] = useState("");
+  const [rehearsalStemError, setRehearsalStemError] = useState("");
   const [triggerSoundError, setTriggerSoundError] = useState("");
   const [liveSongId, setLiveSongId] = useState("");
   const [liveViewShowId, setLiveViewShowId] = useState<string | null>(null);
@@ -455,6 +521,7 @@ export default function App() {
   const activePlaybackSongs = appScreen === "rehearsal" ? rehearsalSongs : selectedShowSongs;
   const isPlaybackScreen =
     appScreen === "live" || appScreen === "rehearsal" || appScreen === "show-rehearsal";
+  const isRehearsalPlayback = appScreen === "rehearsal" || appScreen === "show-rehearsal";
 
   const availableSongsForShow = useMemo(() => {
     if (!selectedProject || !selectedShow) {
@@ -655,13 +722,13 @@ export default function App() {
     setIsLivePaused(false);
     setLiveElapsed(0);
     setLiveVisualBeat(-1);
-    setLiveDuration(liveSong ? getSongTimelineDuration(liveSong) : 0);
+    setLiveDuration(liveSong ? getSongTimelineDuration(liveSong, isRehearsalPlayback) : 0);
     setIsLiveTrackEnded(false);
     setTriggerSoundStates(createTriggerSoundPlaybackStates(liveSong?.triggerSounds ?? []));
     setSelectedTriggerSoundId(liveSong?.triggerSounds[0]?.id ?? null);
     setLiveStatus("Listo para probar salida.");
     setLiveError("");
-  }, [liveSong?.id]);
+  }, [liveSong?.id, isRehearsalPlayback]);
 
   useEffect(() => {
     if (!liveSong?.triggerSounds.length) {
@@ -732,7 +799,8 @@ export default function App() {
     const timer = window.setInterval(() => {
       const engine = liveAudioRef.current;
       const engineTrackDuration = engine?.getTrackDuration() ?? 0;
-      const trackDuration = engineTrackDuration || getSongTimelineDuration(liveSong);
+      const trackDuration =
+        engineTrackDuration || getSongTimelineDuration(liveSong, isRehearsalPlayback);
       const trackEnded = Boolean(engine?.isTrackEnded());
 
       setLiveElapsed(trackDuration ? engine?.getTrackPosition() ?? 0 : engine?.getPosition() ?? 0);
@@ -776,7 +844,7 @@ export default function App() {
     }, 200);
 
     return () => window.clearInterval(timer);
-  }, [isLivePlaying, isPlaybackScreen, liveSong]);
+  }, [isLivePlaying, isPlaybackScreen, isRehearsalPlayback, liveSong]);
 
   useEffect(() => {
     if (!isPlaybackScreen || !liveSong || !isLivePlaying) {
@@ -871,6 +939,7 @@ export default function App() {
     setSongMode({ type: "create" });
     setSongForm(emptySongForm);
     setTrackError("");
+    setRehearsalStemError("");
     setTriggerSoundError("");
     setAppScreen("project");
   }
@@ -1165,9 +1234,12 @@ export default function App() {
       clickEnabled: song.clickEnabled,
       clickAccentEnabled: song.clickAccentEnabled,
       trackVolume: getTrackVolume(song),
-      clickVolume: getClickVolume(song)
+      clickVolume: getClickVolume(song),
+      rehearsalVoiceTrack: song.rehearsalVoiceTrack,
+      rehearsalGuitarTrack: song.rehearsalGuitarTrack
     });
     setTrackError("");
+    setRehearsalStemError("");
     setTriggerSoundError("");
   }
 
@@ -1183,12 +1255,12 @@ export default function App() {
       return;
     }
 
-    try {
-      await deleteTrackFile(songId);
-      await Promise.all((song?.triggerSounds ?? []).map((sound) => deleteTriggerSoundFile(sound.id)));
-    } catch {
-      // Metadata removal must still work if IndexedDB cleanup fails.
-    }
+    await Promise.allSettled([
+      deleteTrackFile(songId),
+      deleteRehearsalStemFile(songId, "voice"),
+      deleteRehearsalStemFile(songId, "guitar"),
+      ...(song?.triggerSounds ?? []).map((sound) => deleteTriggerSoundFile(sound.id))
+    ]);
 
     updateProject(selectedProject.id, (project) => ({
       ...project,
@@ -1291,6 +1363,122 @@ export default function App() {
       setTrackError("");
     } catch {
       setTrackError("No se pudo eliminar la pista.");
+    }
+  }
+
+  async function handleRehearsalStemFileChange(
+    event: ChangeEvent<HTMLInputElement>,
+    kind: "voice" | "guitar"
+  ) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+
+    if (!file || songMode.type !== "edit") {
+      return;
+    }
+
+    if (!isAllowedAudioFile(file)) {
+      setRehearsalStemError("Formato no permitido. Usá mp3, wav, m4a o aac.");
+      return;
+    }
+
+    try {
+      setRehearsalStemError("");
+      const duration = await getAudioDuration(file);
+      await saveRehearsalStemFile(songMode.songId, kind, file);
+      const field = kind === "voice" ? "rehearsalVoiceTrack" : "rehearsalGuitarTrack";
+      const currentStem = songForm[field];
+      const nextStem: RehearsalStem = {
+        fileId: getRehearsalStemStorageKey(songMode.songId, kind),
+        fileName: file.name,
+        duration,
+        enabled: true,
+        volume: currentStem.volume
+      };
+
+      setSongForm((current) => ({ ...current, [field]: nextStem }));
+      updateSong(songMode.songId, (song) => ({ ...song, [field]: nextStem }));
+    } catch {
+      setRehearsalStemError("No se pudo cargar esa pista de ensayo.");
+    }
+  }
+
+  async function handleDeleteRehearsalStem(kind: "voice" | "guitar") {
+    if (songMode.type !== "edit") {
+      return;
+    }
+
+    const field = kind === "voice" ? "rehearsalVoiceTrack" : "rehearsalGuitarTrack";
+    const stem = songForm[field];
+    const label = kind === "voice" ? "voz guía" : "viola base";
+
+    if (!stem.fileId || !window.confirm(`Eliminar la pista de ${label} "${stem.fileName}"?`)) {
+      return;
+    }
+
+    try {
+      await deleteRehearsalStemFile(songMode.songId, kind);
+      const nextStem = { ...emptyRehearsalStem };
+      setSongForm((current) => ({ ...current, [field]: nextStem }));
+      updateSong(songMode.songId, (song) => ({ ...song, [field]: nextStem }));
+      setRehearsalStemError("");
+    } catch {
+      setRehearsalStemError(`No se pudo eliminar la pista de ${label}.`);
+    }
+  }
+
+  function handleRehearsalStemSwitch(
+    songId: string,
+    kind: "voice" | "guitar",
+    enabled: boolean
+  ) {
+    const field = kind === "voice" ? "rehearsalVoiceTrack" : "rehearsalGuitarTrack";
+    const song = selectedProject?.songs.find((candidate) => candidate.id === songId);
+
+    if (!song || (enabled && !song[field].fileId)) {
+      return;
+    }
+
+    const nextSong: Song = {
+      ...song,
+      [field]: { ...song[field], enabled }
+    };
+
+    if (!hasAnyPlaybackActive(nextSong, true)) {
+      setLiveError("El ensayo necesita al menos una salida activa.");
+      return;
+    }
+
+    setLiveError("");
+    updateSong(songId, () => nextSong);
+
+    if (liveSong?.id === songId && isRehearsalPlayback) {
+      liveAudioRef.current?.setRehearsalLayerEnabled(kind, enabled, song[field].volume);
+      setLiveStatus(
+        isLivePlaying
+          ? `${describePlayback(nextSong)}${describeRehearsalTracks(nextSong)} en reproducción.`
+          : isLivePaused
+            ? "Pausado."
+            : "Listo para probar salida."
+      );
+    }
+  }
+
+  function handleRehearsalStemVolumeChange(
+    songId: string,
+    kind: "voice" | "guitar",
+    value: number
+  ) {
+    const field = kind === "voice" ? "rehearsalVoiceTrack" : "rehearsalGuitarTrack";
+    const nextValue = clampVolume(value, defaultTrackVolume);
+
+    updateSong(songId, (song) => ({
+      ...song,
+      [field]: { ...song[field], volume: nextValue }
+    }));
+
+    if (liveSong?.id === songId && isRehearsalPlayback && liveSong[field].enabled) {
+      liveAudioRef.current?.setRehearsalLayerVolume(kind, nextValue);
     }
   }
 
@@ -1548,8 +1736,12 @@ export default function App() {
       return;
     }
 
-    if (!hasClickActive(liveSong) && !hasTrackActive(liveSong)) {
-      setLiveError("Activá pista o click para iniciar.");
+    if (!hasAnyPlaybackActive(liveSong, isRehearsalPlayback)) {
+      setLiveError(
+        isRehearsalPlayback
+          ? "Activá pista, click, voz guía o viola base para iniciar."
+          : "Activá pista o click para iniciar."
+      );
       setLiveStatus("Audio apagado.");
       return;
     }
@@ -1558,6 +1750,7 @@ export default function App() {
     setLiveStatus("Preparando audio...");
 
     let trackFile: File | null = null;
+    const rehearsalLayers: RehearsalAudioLayer[] = [];
 
     if (liveSong.trackFileId) {
       try {
@@ -1571,24 +1764,65 @@ export default function App() {
       }
     }
 
+    if (isRehearsalPlayback) {
+      const rehearsalStemEntries = [
+        { id: "voice" as const, stem: liveSong.rehearsalVoiceTrack, label: "voz guía" },
+        { id: "guitar" as const, stem: liveSong.rehearsalGuitarTrack, label: "viola base" }
+      ];
+
+      for (const { id, stem, label } of rehearsalStemEntries) {
+        if (!stem.fileId) {
+          continue;
+        }
+
+        try {
+          const file = await getRehearsalStemFile(liveSong.id, id);
+
+          if (file) {
+            rehearsalLayers.push({ id, file, enabled: stem.enabled, volume: stem.volume });
+          } else if (stem.enabled) {
+            setLiveError(`No se encontró la pista de ${label}.`);
+          }
+        } catch {
+          if (stem.enabled) {
+            setLiveError(`No se pudo leer la pista de ${label}.`);
+          }
+        }
+      }
+    }
+
     try {
       const startOffset =
-        liveSong.trackFileId && liveElapsed > 0 ? getCountInDuration(liveSong) + liveElapsed : liveElapsed;
+        getSongTimelineDuration(liveSong, isRehearsalPlayback) && liveElapsed > 0
+          ? getCountInDuration(liveSong) + liveElapsed
+          : liveElapsed;
 
       await liveAudioRef.current.start({
         song: liveSong,
         trackFile,
+        rehearsalLayers,
         channelMode,
         offsetSeconds: startOffset
       });
       setIsLivePlaying(true);
       setIsLivePaused(false);
       setIsLiveTrackEnded(false);
-      setLiveStatus(`${describePlayback(liveSong)} en reproducción.`);
+      setLiveStatus(
+        `${describePlayback(liveSong)}${isRehearsalPlayback ? describeRehearsalTracks(liveSong) : ""} en reproducción.`
+      );
     } catch {
-      if (!hasClickActive(liveSong)) {
+      const canPlayWithoutMainTrack =
+        hasClickActive(liveSong) ||
+        (isRehearsalPlayback &&
+          rehearsalLayers.some((layer) => layer.enabled));
+
+      if (!canPlayWithoutMainTrack) {
         setIsLivePlaying(false);
-        setLiveError("La pista falló y el click está apagado.");
+        setLiveError(
+          isRehearsalPlayback
+            ? "La pista principal falló y no hay otra capa activa disponible."
+            : "La pista falló y el click está apagado."
+        );
         setLiveStatus("No hay audio para reproducir.");
         return;
       }
@@ -1600,14 +1834,22 @@ export default function App() {
             trackEnabled: false
           },
           trackFile: null,
+          rehearsalLayers,
           channelMode,
-          offsetSeconds: liveElapsed
+          offsetSeconds:
+            getSongTimelineDuration(liveSong, isRehearsalPlayback) && liveElapsed > 0
+              ? getCountInDuration(liveSong) + liveElapsed
+              : liveElapsed
         });
         setIsLivePlaying(true);
         setIsLivePaused(false);
         setIsLiveTrackEnded(false);
-        setLiveError("La pista falló. Se inició sin pista.");
-        setLiveStatus(hasClickActive(liveSong) ? "Solo click en reproducción." : "Audio apagado.");
+        setLiveError("La pista principal falló. Se inició con las otras capas disponibles.");
+        setLiveStatus(
+          `${hasClickActive(liveSong) ? "Click" : "Ensayo"}${
+            isRehearsalPlayback ? describeRehearsalTracks(liveSong) : ""
+          } en reproducción.`
+        );
       } catch {
         setIsLivePlaying(false);
         setLiveError("No se pudo iniciar el audio.");
@@ -1640,7 +1882,11 @@ export default function App() {
     liveAudioRef.current?.resume();
     setIsLivePlaying(true);
     setIsLivePaused(false);
-    setLiveStatus(`${liveSong ? describePlayback(liveSong) : "Audio"} en reproducción.`);
+    setLiveStatus(
+      `${liveSong ? describePlayback(liveSong) : "Audio"}${
+        liveSong && isRehearsalPlayback ? describeRehearsalTracks(liveSong) : ""
+      } en reproducción.`
+    );
   }
 
   function handlePlayPauseLiveSong() {
@@ -1805,8 +2051,12 @@ export default function App() {
       return;
     }
 
-    if (!hasTrackActive(nextSong) && !hasClickActive(nextSong)) {
-      setLiveError("En vivo no puede quedar click y pista apagados al mismo tiempo.");
+    if (!hasAnyPlaybackActive(nextSong, isRehearsalPlayback)) {
+      setLiveError(
+        isRehearsalPlayback
+          ? "El ensayo necesita al menos una salida activa."
+          : "En vivo no puede quedar click y pista apagados al mismo tiempo."
+      );
       return;
     }
 
@@ -1822,7 +2072,9 @@ export default function App() {
 
     setLiveStatus(
       isLivePlaying
-        ? `${describePlayback(nextSong)} en reproducción.`
+        ? `${describePlayback(nextSong)}${
+            isRehearsalPlayback ? describeRehearsalTracks(nextSong) : ""
+          } en reproducción.`
         : isLivePaused
           ? "Pausado."
           : "Listo para probar salida."
@@ -1907,6 +2159,94 @@ export default function App() {
           />
         </label>
       </div>
+    );
+  }
+
+  function renderRehearsalStemControls(song: Song) {
+    const stems = [
+      {
+        kind: "voice" as const,
+        label: "Voz guía",
+        stem: song.rehearsalVoiceTrack
+      },
+      {
+        kind: "guitar" as const,
+        label: "Viola base (sin solo)",
+        stem: song.rehearsalGuitarTrack
+      }
+    ];
+
+    return (
+      <section className="rehearsal-stem-controls">
+        <div className="rehearsal-stem-controls-heading">
+          <div>
+            <span className="section-label">Pistas exclusivas de ensayo</span>
+            <strong>Guías de la banda</strong>
+          </div>
+          <small>No se envían a Modo Live</small>
+        </div>
+
+        <div className="rehearsal-stem-control-grid">
+          {stems.map(({ kind, label, stem }) => {
+            const isLoaded = Boolean(stem.fileId);
+            const isActive = hasRehearsalStemActive(stem);
+
+            return (
+              <article
+                className={
+                  isLoaded
+                    ? isActive
+                      ? "rehearsal-stem-control active"
+                      : "rehearsal-stem-control"
+                    : "rehearsal-stem-control missing"
+                }
+                key={kind}
+              >
+                <div className="rehearsal-stem-control-title">
+                  <strong>{label}</strong>
+                  <span>
+                    {isLoaded
+                      ? `${stem.fileName} · ${formatDuration(stem.duration)}`
+                      : "Sin pista cargada"}
+                  </span>
+                </div>
+
+                <button
+                  aria-pressed={isActive}
+                  className={isActive ? "indicator on" : "indicator off"}
+                  disabled={!isLoaded || isStageLocked}
+                  type="button"
+                  onClick={() => handleRehearsalStemSwitch(song.id, kind, !isActive)}
+                >
+                  {isLoaded ? `${isActive ? "ON" : "OFF"}` : "SIN CARGAR"}
+                </button>
+
+                <label className={!isLoaded || isStageLocked ? "disabled" : ""}>
+                  <span>
+                    VOLUMEN <strong>{formatVolumePercent(stem.volume)}</strong>
+                  </span>
+                  <input
+                    aria-label={`Volumen de ${label}`}
+                    disabled={!isLoaded || isStageLocked}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    type="range"
+                    value={stem.volume}
+                    onChange={(event) =>
+                      handleRehearsalStemVolumeChange(
+                        song.id,
+                        kind,
+                        Number(event.target.value)
+                      )
+                    }
+                  />
+                </label>
+              </article>
+            );
+          })}
+        </div>
+      </section>
     );
   }
 
@@ -2241,6 +2581,7 @@ export default function App() {
     setSongMode({ type: "create" });
     setSongForm(emptySongForm);
     setTrackError("");
+    setRehearsalStemError("");
     setTriggerSoundError("");
     setIsSongEditorOpen(false);
   }
@@ -2478,6 +2819,76 @@ export default function App() {
                   Track activo
                 </label>
               </div>
+            </div>
+
+            <div className="track-panel rehearsal-stem-editor-panel">
+              <div>
+                <span className="section-label">Pistas exclusivas de ensayo</span>
+                <p>Voz guía y viola base. Nunca se cargan ni suenan en Modo Live.</p>
+              </div>
+              {songMode.type === "edit" ? (
+                <div className="rehearsal-stem-editor-list">
+                  {(
+                    [
+                      ["voice", "Voz guía", "rehearsalVoiceTrack"],
+                      ["guitar", "Viola base (sin solo)", "rehearsalGuitarTrack"]
+                    ] as const
+                  ).map(([kind, label, field]) => {
+                    const stem = songForm[field];
+
+                    return (
+                      <article className="rehearsal-stem-editor-item" key={kind}>
+                        <div>
+                          <strong>{label}</strong>
+                          <span>
+                            {stem.fileName
+                              ? `${stem.fileName} · ${formatDuration(stem.duration)}`
+                              : "Sin pista cargada"}
+                          </span>
+                        </div>
+                        <div className="track-actions">
+                          <label className="file-button secondary-file-button">
+                            {stem.fileName ? "Reemplazar" : "Cargar pista"}
+                            <input
+                              accept=".mp3,.wav,.m4a,.aac,audio/*"
+                              type="file"
+                              onChange={(event) =>
+                                void handleRehearsalStemFileChange(event, kind)
+                              }
+                            />
+                          </label>
+                          {stem.fileName && (
+                            <button
+                              className="danger-button"
+                              type="button"
+                              onClick={() => void handleDeleteRehearsalStem(kind)}
+                            >
+                              Eliminar
+                            </button>
+                          )}
+                        </div>
+                        <label className="switch-row">
+                          <input
+                            checked={stem.enabled}
+                            disabled={!stem.fileId}
+                            type="checkbox"
+                            onChange={(event) =>
+                              setSongForm((current) => ({
+                                ...current,
+                                [field]: { ...current[field], enabled: event.target.checked }
+                              }))
+                            }
+                          />
+                          Activa al entrar a ensayo
+                        </label>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="empty-state">Guardá el tema para cargar las pistas de ensayo.</p>
+              )}
+              {rehearsalStemError && <p className="form-error">{rehearsalStemError}</p>}
             </div>
 
             <div className="track-panel trigger-sound-editor-panel">
@@ -3263,6 +3674,7 @@ export default function App() {
                     <strong>{song.title}</strong>
                     <small>
                       {formatBpm(song.bpm)} BPM · {describePlayback(song)}
+                      {describeRehearsalTracks(song)}
                       {describeTriggerSounds(song)}
                     </small>
                   </div>
@@ -3324,6 +3736,8 @@ export default function App() {
 
               {renderStageVolumeControls(liveSong)}
 
+              {renderRehearsalStemControls(liveSong)}
+
               <div className="stage-progress">
                 <div>
                   <strong>{formatDuration(liveDuration ? Math.min(liveElapsed, liveDuration) : liveElapsed)}</strong>
@@ -3355,7 +3769,7 @@ export default function App() {
                   className="stage-button play"
                   type="button"
                   onClick={handlePlayPauseLiveSong}
-                  disabled={!isLivePlaying && !hasClickActive(liveSong) && !hasTrackActive(liveSong)}
+                  disabled={!isLivePlaying && !hasAnyPlaybackActive(liveSong, true)}
                 >
                   {isLivePlaying ? "PAUSE" : isLivePaused ? "RESUME" : "PLAY"}
                 </button>
@@ -3386,7 +3800,9 @@ export default function App() {
               </div>
 
               <div className="stage-message">
-                <strong>{describePlayback(liveSong)}</strong>
+                <strong>
+                  {describePlayback(liveSong)}{describeRehearsalTracks(liveSong)}
+                </strong>
                 <span>{liveStatus}</span>
                 {liveError && <span className="form-error">{liveError}</span>}
               </div>
@@ -3512,6 +3928,8 @@ export default function App() {
 
                 {renderStageVolumeControls(liveSong)}
 
+                {isShowRehearsal && renderRehearsalStemControls(liveSong)}
+
                 <div className="stage-progress">
                   <div>
                     <strong>{formatDuration(liveDuration ? Math.min(liveElapsed, liveDuration) : liveElapsed)}</strong>
@@ -3543,7 +3961,10 @@ export default function App() {
                     className="stage-button play"
                     type="button"
                     onClick={handlePlayPauseLiveSong}
-                    disabled={!isLivePlaying && !hasClickActive(liveSong) && !hasTrackActive(liveSong)}
+                    disabled={
+                      !isLivePlaying &&
+                      !hasAnyPlaybackActive(liveSong, isShowRehearsal)
+                    }
                   >
                     {isLivePlaying ? "PAUSE" : isLivePaused ? "RESUME" : "PLAY"}
                   </button>
@@ -3592,7 +4013,10 @@ export default function App() {
                 </aside>
 
                 <div className="stage-message">
-                  <strong>{describePlayback(liveSong)}</strong>
+                  <strong>
+                    {describePlayback(liveSong)}
+                    {isShowRehearsal ? describeRehearsalTracks(liveSong) : ""}
+                  </strong>
                   {liveSong.trackDuration > 0 && (
                     <span>Duración pista: {formatDuration(liveSong.trackDuration)}</span>
                   )}
@@ -3618,6 +4042,7 @@ export default function App() {
                           <strong>{song.title}</strong>
                           <small>
                             {formatBpm(song.bpm)} BPM · {describePlayback(song)}
+                            {isShowRehearsal ? describeRehearsalTracks(song) : ""}
                             {describeTriggerSounds(song)}
                           </small>
                         </div>
