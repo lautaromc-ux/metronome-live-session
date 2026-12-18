@@ -3115,7 +3115,6 @@ export default function App() {
                   <label className="file-button secondary-file-button">
                     Importar completo
                     <input
-                      accept=".mlive,application/x-metronome-live-backup"
                       disabled={isFullBackupBusy}
                       type="file"
                       onChange={(event) => void handleImportFullBackup(event)}
