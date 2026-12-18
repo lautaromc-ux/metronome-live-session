@@ -458,6 +458,7 @@ export default function App() {
   const activeSetlistItemRef = useRef<HTMLElement | null>(null);
   const activeRehearsalSongRef = useRef<HTMLButtonElement | null>(null);
   const wakeLockRef = useRef<WakeLockHandle | null>(null);
+  const fullBackupInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedProject = useMemo(() => {
     return projects.find((project) => project.id === selectedProjectId) ?? projects[0] ?? null;
@@ -3112,14 +3113,21 @@ export default function App() {
                       <option value="replace">Reemplazar proyectos</option>
                     </select>
                   </label>
-                  <label className="file-button secondary-file-button">
+                  <button
+                    className="file-button secondary-file-button"
+                    disabled={isFullBackupBusy}
+                    type="button"
+                    onClick={() => fullBackupInputRef.current?.click()}
+                  >
                     Importar completo
-                    <input
-                      disabled={isFullBackupBusy}
-                      type="file"
-                      onChange={(event) => void handleImportFullBackup(event)}
-                    />
-                  </label>
+                  </button>
+                  <input
+                    ref={fullBackupInputRef}
+                    disabled={isFullBackupBusy}
+                    hidden
+                    type="file"
+                    onChange={(event) => void handleImportFullBackup(event)}
+                  />
                 </div>
 
                 <div className="backup-group compact-backup-group">
